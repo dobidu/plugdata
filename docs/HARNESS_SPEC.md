@@ -6,9 +6,9 @@ resposta — para reprodução fiel em um harness de avaliação Python externo.
 **Escopo:** apenas o caminho `prompt → HTTP → resposta`. Não cobre `/pds`, `/arrange` nem o
 motor Lua, que nunca tocam a rede.
 
-**Base:** working tree do branch `feat/prompt-normalizer` em `c:\Git\plugdata`, com
-`Source/PluginProcessor.cpp` modificado e `Source/RepentePd/Bridge/PatchValidator.{h,cpp}`
-ainda não versionados. Todas as afirmações abaixo citam arquivo e linha. Onde não pude
+**Base:** branch `fix/patch-validator` (criado a partir de `develop` após o merge do PR #5,
+`feat/prompt-normalizer`), que inclui `Source/RepentePd/Bridge/PatchValidator.{h,cpp}` e o
+gancho correspondente em `Source/PluginProcessor.cpp`. Todas as afirmações abaixo citam arquivo e linha. Onde não pude
 confirmar por leitura de código, está marcado **INCERTO**.
 
 ---
@@ -735,13 +735,16 @@ Ressalvas a documentar no validador:
 ### 6.3 O que já existe de validação no repo
 
 `PatchValidator::sanitizeConnections`
-([PatchValidator.cpp:24-80](../Source/RepentePd/Bridge/PatchValidator.cpp#L24-L80), chamado
-em [PluginProcessor.cpp:1572](../Source/PluginProcessor.cpp#L1572)) é validação
+([PatchValidator.cpp:24-81](../Source/RepentePd/Bridge/PatchValidator.cpp#L24-L81), chamado
+em [PluginProcessor.cpp:1573](../Source/PluginProcessor.cpp#L1573)) é validação
 **estrutural**, não de nomes: rastreia índices de box por frame de canvas (com pilha para
 subpatches) e remove linhas `#X connect` que referenciem um `#X array`, porque isso derruba
 o libpd ([PluginProcessor.cpp:1563-1568](../Source/PluginProcessor.cpp#L1563-L1568)). Não
 consulta lista de objetos nenhuma. É complementar ao validador de nomes que você quer
-construir, não sobreposto. (Arquivos ainda não versionados no git.)
+construir, não sobreposto. Quando remove alguma conexão, o patch é aberto a partir de uma
+cópia temporária, mas com `glob_forcefilename` apontando para o nome e o diretório do arquivo
+original — abstrações e caminhos de `[declare]` continuam resolvendo como antes — e a cópia é
+apagada logo após a carga.
 
 ---
 
@@ -809,7 +812,7 @@ render offline é configurado em lugar nenhum. `processBlock` só é chamado pel
 `AudioIODevice`, e é dele que dependem tanto o `AudioCapture` do `/listen` quanto o
 `Recorder` ([PluginProcessor.cpp:917-920](../Source/PluginProcessor.cpp#L917-L920)) — que
 além disso só liga via UI, `toggleRecording(editor)`
-([PluginProcessor.cpp:1694](../Source/PluginProcessor.cpp#L1694)).
+([PluginProcessor.cpp:1708](../Source/PluginProcessor.cpp#L1708)).
 
 **INCERTO:** se `deviceManager.initialise(..., selectDefaultDeviceOnFailure=true, ...)` numa
 máquina sem nenhum device de áudio falha graciosamente (permitindo que o resto do app suba
