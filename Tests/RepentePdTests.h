@@ -7,6 +7,7 @@
 #include "RepentePd/Bridge/PresetLoader.h"
 #include "RepentePd/Bridge/RepenteClient.h"
 #include "RepentePd/Bridge/PromptNormalizer.h"
+#include "RepentePd/Bridge/PatchValidator.h"
 #include "RepentePd/SpectralAnalyzer.h"
 #include <cmath>
 #include <nlohmann/json.hpp>
@@ -1089,3 +1090,123 @@ public:
     }
 };
 static RepenteClientUrlTest repenteClientUrlTest;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PatchValidator — strips #X connect lines that reference a bare #X array box,
+// which crashes libpd during load instead of failing the connection.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class PatchValidatorTest : public UnitTest {
+public:
+    PatchValidatorTest() : UnitTest("PatchValidator", "RepentePd") {}
+
+    void runTest() override
+    {
+        beginTest("PV-1: clean patch passes through unchanged");
+        {
+            juce::String const patch =
+                "#N canvas 0 50 450 300 12;\n"
+                "#X obj 50 50 osc~ 440;\n"
+                "#X obj 50 100 dac~;\n"
+                "#X connect 0 0 1 0;\n"
+                "#X connect 0 0 1 1;";
+            int removed = -1;
+            auto out = PatchValidator::sanitizeConnections(patch, removed);
+            expectEquals(removed, 0);
+            expectEquals(out, patch);
+        }
+
+        beginTest("PV-2: connections into and out of a bare array are dropped");
+        {
+            int removed = -1;
+            auto out = PatchValidator::sanitizeConnections(
+                "#N canvas 0 50 450 300 12;\n"
+                "#X obj 50 50 osc~ 440;\n"     // 0
+                "#X array buf 100 float 0;\n"  // 1
+                "#X obj 50 100 dac~;\n"        // 2
+                "#X connect 0 0 1 0;\n"        // into array  -> drop
+                "#X connect 1 0 2 0;\n"        // out of array -> drop
+                "#X connect 0 0 2 0;",         // keep
+                removed);
+            expectEquals(removed, 2);
+            expect(!out.contains("#X connect 0 0 1 0;"));
+            expect(!out.contains("#X connect 1 0 2 0;"));
+            expect(out.contains("#X connect 0 0 2 0;"));
+            expect(out.contains("#X array buf 100 float 0;"), "the array itself is kept");
+        }
+
+        beginTest("PV-3: every box type advances the index, not just #X obj");
+        {
+            // msg(0) floatatom(1) text(2) scalar(3) array(4) obj(5)
+            int removed = -1;
+            auto out = PatchValidator::sanitizeConnections(
+                "#N canvas 0 50 450 300 12;\n"
+                "#X msg 10 10 bang;\n"
+                "#X floatatom 10 40 5 0 0 0 - - - 0;\n"
+                "#X text 10 70 a comment;\n"
+                "#X scalar float-array 0 \\;;\n"
+                "#X array buf 10 float 0;\n"
+                "#X obj 10 100 print;\n"
+                "#X connect 0 0 5 0;\n"
+                "#X connect 1 0 4 0;",
+                removed);
+            expectEquals(removed, 1);
+            expect(out.contains("#X connect 0 0 5 0;"));
+            expect(!out.contains("#X connect 1 0 4 0;"));
+        }
+
+        beginTest("PV-4: subpatches keep their own index space");
+        {
+            // Parent: obj(0) subpatch(1) obj(2). Inside the subpatch the array
+            // is box 0 — that must not mark parent box 0 as an array.
+            int removed = -1;
+            auto out = PatchValidator::sanitizeConnections(
+                "#N canvas 0 50 450 300 12;\n"
+                "#X obj 50 50 osc~ 440;\n"
+                "#N canvas 0 50 450 300 sub 0;\n"
+                "#X array inner 10 float 0;\n"
+                "#X obj 10 10 inlet~;\n"
+                "#X connect 1 0 0 0;\n"            // inside sub, into array -> drop
+                "#X restore 50 80 pd sub;\n"
+                "#X obj 50 120 dac~;\n"
+                "#X connect 0 0 1 0;\n"            // parent: osc -> sub, keep
+                "#X connect 0 0 2 0;",             // parent: osc -> dac, keep
+                removed);
+            expectEquals(removed, 1);
+            expect(!out.contains("#X connect 1 0 0 0;"));
+            expect(out.contains("#X connect 0 0 1 0;"));
+            expect(out.contains("#X connect 0 0 2 0;"));
+        }
+
+        beginTest("PV-5: a graph-wrapped array is a normal box in the parent");
+        {
+            int removed = -1;
+            PatchValidator::sanitizeConnections(
+                "#N canvas 0 50 450 300 12;\n"
+                "#X obj 50 50 tabwrite~ buf;\n"
+                "#N canvas 0 50 450 250 (subpatch) 0;\n"
+                "#X array buf 100 float 2;\n"
+                "#X coords 0 1 100 -1 200 140 1 0 0;\n"
+                "#X restore 50 100 graph;\n"
+                "#X obj 50 250 loadbang;\n"
+                "#X connect 2 0 0 0;",
+                removed);
+            expectEquals(removed, 0);
+        }
+
+        beginTest("PV-6: text before the header and CRLF input are tolerated");
+        {
+            int removed = -1;
+            auto out = PatchValidator::sanitizeConnections(
+                "here is your patch:\r\n"
+                "#N canvas 0 50 450 300 12;\r\n"
+                "#X array buf 10 float 0;\r\n"
+                "#X obj 10 10 osc~;\r\n"
+                "#X connect 1 0 0 0;\r\n",
+                removed);
+            expectEquals(removed, 1);
+            expect(out.startsWith("here is your patch:"));
+        }
+    }
+};
+static PatchValidatorTest patchValidatorTest;
