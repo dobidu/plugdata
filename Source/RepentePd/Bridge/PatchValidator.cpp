@@ -66,7 +66,8 @@ juce::String PatchValidator::sanitizeConnections(juce::String const& patchText, 
         if (tokens.size() >= 2 && tokens[0] == "#X"
             && (tokens[1] == "obj" || tokens[1] == "msg" || tokens[1] == "text"
                 || tokens[1] == "floatatom" || tokens[1] == "symbolatom"
-                || tokens[1] == "listbox" || tokens[1] == "array")) {
+                || tokens[1] == "listbox" || tokens[1] == "array"
+                || tokens[1] == "scalar")) {
             auto& frame = stack.back();
             if (tokens[1] == "array")
                 frame.arrayIndices.insert(frame.nextIndex);
