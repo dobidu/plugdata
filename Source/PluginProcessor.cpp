@@ -36,6 +36,7 @@
 #include "Dialogs/Dialogs.h"
 #include "Components/ConnectionMessageDisplay.h"
 #include "Utility/Recorder.h"
+#include "RepentePd/Bridge/PatchValidator.h"
 
 #include "Sidebar/Sidebar.h"
 
@@ -1559,7 +1560,23 @@ pd::Patch::Ptr PluginProcessor::loadPatch(URL const& patchURL)
     auto inputStream = patchURL.createInputStream(URL::InputStreamOptions(URL::ParameterHandling::inAddress));
 #endif
 
-    auto newPatch = openPatch(patchFile);
+    // Pd's loader doesn't bounds-check #X connect indices against what the
+    // target box actually supports — a connect into a bare "#X array" entry
+    // (invalid, but produced by e.g. LLM-generated patches) has been confirmed
+    // to crash libpd rather than fail gracefully. Load from a sanitized copy
+    // when needed rather than editing the user's file on disk; setCurrentFile
+    // below still points at the original path.
+    File fileToOpen = patchFile;
+    int removedConnections = 0;
+    if (patchFile.existsAsFile()) {
+        auto const sanitized = RepentePd::PatchValidator::sanitizeConnections(patchFile.loadFileAsString(), removedConnections);
+        if (removedConnections > 0) {
+            fileToOpen = File::createTempFile(".pd");
+            fileToOpen.replaceWithText(sanitized);
+        }
+    }
+
+    auto newPatch = openPatch(fileToOpen);
     if (initialiseIntoPluginmode) {
         newPatch->openInPluginMode = true;
         initialiseIntoPluginmode = false;
@@ -1569,6 +1586,10 @@ pd::Patch::Ptr PluginProcessor::loadPatch(URL const& patchURL)
         logError("Couldn't open patch");
         return nullptr;
     }
+
+    if (removedConnections > 0)
+        logWarning("removed " + String(removedConnections) + " invalid connection"
+            + (removedConnections == 1 ? "" : "s") + " (referencing a non-connectable object) to prevent a crash");
 
     patches.add(newPatch);
     auto* patch = patches.back().get();
